@@ -34,3 +34,7 @@ import { AkropolysProvider, useKiku } from '@akropolys/sdk';
 Get your keys in [Shell](https://shell.akropolys.cloud). Full guide: [akropolys.cloud/docs](https://akropolys.cloud/docs/).
 
 MIT
+
+## License
+
+MIT © [Akropolys](https://akropolys.cloud)
