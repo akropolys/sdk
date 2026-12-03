@@ -163,3 +163,14 @@ test('invalid group sizes fail before requests, and empty input sends nothing',a
  assert.equal((await createIngestClient(config).ingestBatch([],undefined,{batchSize:10})).count,0);
  assert.equal(calls,0);
 });
+
+test('signed bodies carry the exact signed bytes, number-like keys included',async t=>{
+ const keys=await webcrypto.subtle.generateKey({name:'RSA-PSS',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
+ const pem='-----BEGIN PRIVATE KEY-----\n'+Buffer.from(await webcrypto.subtle.exportKey('pkcs8',keys.privateKey)).toString('base64')+'\n-----END PRIVATE KEY-----';
+ const bodies=[];fakeFetch(t,async(url,options)=>{bodies.push(options.body);return ok()});
+ const client=createIngestClient({...config,privateKey:pem,kid:'test-key'});
+ await client.ingest({id:'/size',fields:{'8':'M','10':'L'}},signed);
+ const body=bodies[0];const env=body.slice(body.indexOf('"envelope":')+11,body.lastIndexOf(',"sig":'));
+ const valid=await webcrypto.subtle.verify({name:'RSA-PSS',saltLength:32},keys.publicKey,Buffer.from(JSON.parse(body).sig,'base64url'),new TextEncoder().encode(env));
+ assert.equal(valid,true);
+});

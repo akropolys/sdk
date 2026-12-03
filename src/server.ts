@@ -60,14 +60,11 @@ function base64UrlEncode(buffer: ArrayBuffer): string {
 }
 
 function generateNonce(): string {
-  const bytes = new Uint8Array(16);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < 16; i++) {
-      bytes[i] = (Math.random() * 256) | 0;
-    }
+  if (typeof crypto === 'undefined' || !crypto.getRandomValues) {
+    throw new Error('Signed ingestion needs the Web Crypto API (Node 18 or later)');
   }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
   return base64UrlEncode(bytes.buffer);
 }
 
@@ -124,11 +121,25 @@ async function createSignedIngestEnvelope<T extends Record<string, any>>(
 
   const sig = base64UrlEncode(signature);
 
-  return {
+  return withWire({
     siteId: options.siteId,
     envelope: sortedEnvelope,
     sig,
-  };
+  }, canonical);
+}
+
+// Signed payloads are sent as the exact bytes that were signed.
+const WIRE = Symbol('wire');
+
+function withWire<P extends { envelope: unknown; sig: string; siteId?: string }>(payload: P, canonical: string): P {
+  const head = payload.siteId !== undefined ? `{"siteId":${JSON.stringify(payload.siteId)},` : '{';
+  Object.defineProperty(payload, WIRE, { value: `${head}"envelope":${canonical},"sig":${JSON.stringify(payload.sig)}}` });
+  return payload;
+}
+
+function wireBody(payload: object): string {
+  const wire = (payload as Record<symbol, unknown>)[WIRE];
+  return typeof wire === 'string' ? wire : JSON.stringify(payload);
 }
 
 export interface SignUserOptions {
@@ -227,7 +238,7 @@ async function createSignedLiveEnvelope(
     new TextEncoder().encode(canonical)
   );
 
-  return { envelope: sortedEnvelope, sig: base64UrlEncode(signature) };
+  return withWire({ envelope: sortedEnvelope, sig: base64UrlEncode(signature) }, canonical);
 }
 
 
@@ -330,7 +341,7 @@ export function createIngestClient(options: IngestClientOptions) {
         'X-Akropolys-Token': config.apiToken,
         'X-Akropolys-Site': config.siteId,
       },
-      body: JSON.stringify(body),
+      body: wireBody(body),
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.success === false) {
@@ -420,7 +431,7 @@ export function createIngestClient(options: IngestClientOptions) {
         const response = await fetch(`${base}/live`, {
           method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
           headers: { 'Content-Type': 'application/json', 'X-Akropolys-Token': config.apiToken, 'X-Akropolys-Site': config.siteId },
-          body: JSON.stringify(payload),
+          body: wireBody(payload),
         });
         const result = await response.json().catch(() => null);
         if (!response.ok || result?.success === false) {
